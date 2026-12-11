@@ -6,8 +6,10 @@ src="${TAILDROP_INPUT:-$HOME/Taildrop}"
 dest=""
 count=1
 move=false
+dry_run=false
 config_dir="${XDG_CONFIG_HOME:-$HOME/.config}/taildrop-catch"
 last_file="$config_dir/last_dest"
+log_file="$config_dir/history.log"
 
 warn() { printf 'warning: %s\n' "$1" >&2; }
 die() { printf 'error: %s\n' "$1" >&2; exit 1; }
@@ -21,20 +23,22 @@ Usage: taildrop-catch.sh [-s INBOX] [-d DEST] [-n COUNT] [-m] [-h]
  -n COUNT   number of files to move (default: 1)
  -m         move files instead of copying
  -h         show help
-
+    -D        dry run (show what would be done without actually doing it)
 
 EOF
 }
 
 expand_tilde() { printf '%s\n' "${1/#\~/$HOME}"; }
 
-while getopts "s:d:n:mh" opt; do
+while getopts "s:d:n:mDh" opt; do
     case "$opt" in
         s) src="$(expand_tilde "$OPTARG")" ;;
         d) dest="$(expand_tilde "$OPTARG")" ;;
         n) count="$OPTARG" ;;
         m) move=true ;;
+        D) dry_run=true ;;
         h) usage; exit 0 ;;
+        
         :) die "Option -$OPTARG requires an argument." ;;
         \?) die "Invalid option: -$OPTARG" ;;
     esac
@@ -85,7 +89,19 @@ for file in "${files[@]}"; do
         mv -n -- "$file" "$target"
         printf 'Moved: %s -> %s\n' "$base" "$target"
     else
-        cp -pn "$file" "$target"
+        cp -pn -- "$file" "$target"
         printf 'Copied: %s -> %s\n' "$base" "$target"
     fi
 done
+
+timestamp="$(date '+%Y-%m-%d %H:%M:%S')"
+
+if [[ "$move" == true ]]; then
+    if [[ "$dry_run" == true ]]; then
+        printf '[%s] Dry run: Would move %s --> %s\n' "$base" "$target"
+    else
+        mv -n -- "$file" "$target"
+        printf 'Moved: %s --> %s\n' "$base" "$target"
+        printf '%s | MOVE | %s --> %s\n' "$timestamp" "$base" "$target" >> "$log_file"
+    fi
+fi
