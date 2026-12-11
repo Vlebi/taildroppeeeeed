@@ -22,8 +22,70 @@ Usage: taildrop-catch.sh [-s INBOX] [-d DEST] [-n COUNT] [-m] [-h]
  -m         move files instead of copying
  -h         show help
 
-USAGE
+
+EOF
 }
 
 expand_tilde() { printf '%s\n' "${1/#\~/$HOME}"; }
 
+while getopts "s:d:n:mh" opt; do
+    case "$opt" in
+        s) src="$(expand_tilde "$OPTARG")" ;;
+        d) dest="$(expand_tilde "$OPTARG")" ;;
+        n) count="$OPTARG" ;;
+        m) move=true ;;
+        h) usage; exit 0 ;;
+        :) die "Option -$OPTARG requires an argument." ;;
+        \?) die "Invalid option: -$OPTARG" ;;
+    esac
+
+done
+
+shift $((OPTIND - 1))
+[[ "$count" =~ ^[1-9][0-9]*$ ]] || die "Count must be a positive integer"
+[[ -d "$src" ]] || die "Source folder '$src' does not exist"
+
+mapfile -t files < <(find "$src" -maxdepth 1 -type f -printf '%T@ %p\0' | sort -z -nr | head -zn "$count" | cut -z -d ' ' -f 2- | tr '\0' '\n')
+
+if [[ "${#files[@]}" -eq 0 ]]; then
+    warn "No files found in '$src'."
+   exit 0
+fi
+
+printf 'File(s) in %s:\n' "$src"
+for file in "${files[@]}"; do
+    printf '  %s\n' "$(basename "$file")"
+done
+
+if [[ -z "$dest" && -f $last_file ]]; then
+    dest="$(<"$last_file")"
+fi
+
+if [[ -z "$dest" ]]; then
+    prompt_default="${dest:-$PWD}"
+    read -r -p "Enter destination folder [$prompt_default]: " input_dest
+    dest="${input_dest:-$prompt_default}"
+fi
+
+dest="$(expand_tilde "$dest")"
+[[ -n "$dest" ]] || die "Destination folder cannot be empty"
+mkdir -p "$config_dir" "$dest"
+printf '%s\n' "$dest" > "$last_file"
+
+for file in "${files[@]}"; do
+    base="$(basename "$file")"
+    target="$dest/$base"
+
+    if [[ -e "$target" ]]; then
+        warn "skipped file (exists): $target"
+        continue
+    fi
+
+    if [[ "$move" == true ]]; then
+        mv -n -- "$file" "$target"
+        printf 'Moved: %s -> %s\n' "$base" "$target"
+    else
+        cp -pn "$file" "$target"
+        printf 'Copied: %s -> %s\n' "$base" "$target"
+    fi
+done
